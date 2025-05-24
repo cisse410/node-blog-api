@@ -1,4 +1,4 @@
-const mongoose = require('mongoose')
+import mongoose from "mongoose"
 
 const postSchema = mongoose.Schema({
     title: {
@@ -21,4 +21,4 @@ const postSchema = mongoose.Schema({
 })
 
 
-module.exports = mongoose.model('Post', postSchema)
+export default mongoose.model('Post', postSchema)

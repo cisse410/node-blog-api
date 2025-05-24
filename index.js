@@ -1,9 +1,10 @@
-const express = require('express')
-const dotenv = require('dotenv')
-const cors = require('cors')
-const helmet = require('helmet')
-const cookieParser = require('cookie-parser')
-const mongoose = require('mongoose')
+import express from 'express'
+import dotenv from 'dotenv'
+import cors from 'cors'
+import helmet from 'helmet'
+import cookieParser from 'cookie-parser'
+import mongoose from 'mongoose'
+import userRouter from './routers/userRouter.js'
 
 const app = express()
 
@@ -12,7 +13,7 @@ dotenv.config()
 app.use(express.json())
 app.use(cors())
 app.use(helmet())
-app.use(cookieParser)
+app.use(cookieParser())
 app.use(express.urlencoded({ extended: true }))
 
 mongoose.connect(process.env.MONGODB_URI)
@@ -23,9 +24,7 @@ mongoose.connect(process.env.MONGODB_URI)
             console.log('Une erreur est survenue lors de la connexion à la base de données', error)
         })
 
-app.get('/', (req, res) => {
-    res.json({ message: 'Bonjour depuis le seveur express'})
-})
+app.use('/api/auth', userRouter)
 
 app.listen(process.env.PORT, () => {
     console.log('Server running on port:', process.env.PORT)
