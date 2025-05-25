@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken'
 import { transporter } from "../middlewares/sendMail.js"
-import { acceptCodeVerification, changePasswordSchema, signinSchema, signupSchema } from "../middlewares/validator.js"
+import { acceptCodeVerification, changePasswordSchema, forgotPasswordSchema, resetPasswordSchema, signinSchema, signupSchema } from "../middlewares/validator.js"
 import User from '../models/user.js'
 import { generateVerificationCode, hmacProcess } from '../utils/codeGenerator.js'
 import { doHash, doHashValidation } from "../utils/hasing.js"
@@ -357,6 +357,160 @@ export const changePassword = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: 'Une erreur est survenue lors du changement de mot de passe'
+        })
+    }
+}
+
+export const sendForgotPasswordCode = async (req, res) => {
+    const { email } = req.body
+
+    try {
+        // Validation des données
+        const { error } = forgotPasswordSchema.validate({ email })
+        if (error) {
+            return res.status(400).json({
+                success: false,
+                message: error.details[0].message
+            })
+        }
+
+        // Vérifier si l'utilisateur existe
+        const existingUser = await User.findOne({ email })
+        if (!existingUser) {
+            return res.status(404).json({
+                success: false,
+                message: 'Aucun compte n\'est associé à cette adresse email'
+            })
+        }
+
+        // Vérifier si un code précédent existe et n'est pas expiré (15 minutes)
+        const CODE_VALIDITY = 15 * 60 * 1000; // 15 minutes en millisecondes
+        if (existingUser.forgotPasswordCodeValidation && 
+            Date.now() - existingUser.forgotPasswordCodeValidation < CODE_VALIDITY) {
+            return res.status(400).json({
+                success: false,
+                message: 'Un code a déjà été envoyé. Veuillez attendre 15 minutes avant d\'en demander un nouveau.'
+            })
+        }
+
+        // Générer un nouveau code
+        const resetCode = generateVerificationCode()
+
+        // Envoyer l'email
+        const infos = await transporter.sendMail({
+            from: `#CISSE410 <${process.env.SENDING_EMAIL_ADDRESS}>`,
+            to: existingUser.email,
+            subject: 'Réinitialisation de votre mot de passe',
+            html: `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+                    <h1>Réinitialisation de mot de passe</h1>
+                    <p>Vous avez demandé à réinitialiser votre mot de passe. Voici votre code :</p>
+                    <h2 style="letter-spacing: 3px; background: #f5f5f5; padding: 15px; text-align: center; font-size: 24px;">
+                        ${resetCode}
+                    </h2>
+                    <p>Ce code est valide pendant 15 minutes.</p>
+                    <p>Si vous n'avez pas demandé cette réinitialisation, veuillez ignorer cet email.</p>
+                </div>
+            `,
+        })
+
+        if (infos.accepted.includes(existingUser.email)) {
+            // Hasher le code avant de le sauvegarder
+            const hashedCode = hmacProcess(
+                resetCode,
+                process.env.HMAC_VERIFICATION_CODE_SECRET
+            )
+
+            // Sauvegarder le code
+            existingUser.forgotPasswordCode = hashedCode
+            existingUser.forgotPasswordCodeValidation = Date.now()
+            await existingUser.save()
+
+            return res.status(200).json({
+                success: true,
+                message: 'Code de réinitialisation envoyé! Veuillez vérifier votre boîte mail.'
+            })
+        }
+
+        return res.status(400).json({
+            success: false,
+            message: 'Erreur lors de l\'envoi du code de réinitialisation'
+        })
+    } catch (error) {
+        console.error('Erreur lors de l\'envoi du code de réinitialisation:', error)
+        return res.status(500).json({
+            success: false,
+            message: 'Une erreur est survenue lors de l\'envoi du code de réinitialisation'
+        })
+    }
+}
+
+export const resetPassword = async (req, res) => {
+    const { email, providedCode, newPassword } = req.body
+
+    try {
+        // Validation des données
+        const { error } = resetPasswordSchema.validate({ email, providedCode, newPassword })
+        if (error) {
+            return res.status(400).json({
+                success: false,
+                message: error.details[0].message
+            })
+        }
+
+        const codeValue = providedCode.toString()
+        // Récupérer l'utilisateur avec les champs nécessaires
+        const existingUser = await User.findOne({ email })
+            .select('+forgotPasswordCode +forgotPasswordCodeValidation')
+
+        if (!existingUser) {
+            return res.status(404).json({
+                success: false,
+                message: 'Aucun compte n\'est associé à cette adresse email'
+            })
+        }
+
+        if (!existingUser.forgotPasswordCode || !existingUser.forgotPasswordCodeValidation) {
+            return res.status(400).json({
+                success: false,
+                message: 'Aucune demande de réinitialisation n\'a été faite. Veuillez d\'abord demander un code.'
+            })
+        }
+
+        // Vérifier si le code n'a pas expiré (15 minutes)
+        const CODE_VALIDITY = 15 * 60 * 1000
+        if (Date.now() - existingUser.forgotPasswordCodeValidation > CODE_VALIDITY) {
+            return res.status(400).json({
+                success: false,
+                message: 'Le code de réinitialisation a expiré. Veuillez en demander un nouveau.'
+            })
+        }
+
+        // Vérifier le code
+        const hashedCodeValue = hmacProcess(codeValue, process.env.HMAC_VERIFICATION_CODE_SECRET)
+        if (hashedCodeValue !== existingUser.forgotPasswordCode) {
+            return res.status(400).json({
+                success: false,
+                message: 'Code de réinitialisation incorrect'
+            })
+        }
+
+        // Hasher et sauvegarder le nouveau mot de passe
+        const hashedPassword = await doHash(newPassword, 12)
+        existingUser.password = hashedPassword
+        existingUser.forgotPasswordCode = undefined
+        existingUser.forgotPasswordCodeValidation = undefined
+        await existingUser.save()
+
+        return res.status(200).json({
+            success: true,
+            message: 'Mot de passe réinitialisé avec succès ! Vous pouvez maintenant vous connecter.'
+        })
+    } catch (error) {
+        console.error('Erreur lors de la réinitialisation du mot de passe:', error)
+        return res.status(500).json({
+            success: false,
+            message: 'Une erreur est survenue lors de la réinitialisation du mot de passe'
         })
     }
 }
