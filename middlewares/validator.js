@@ -41,3 +41,14 @@ export const acceptCodeVerification = joi.object({
     providedCode: joi.number()
                         .required()
 })
+
+export const changePasswordSchema = joi.object({
+    newPassword: joi.string()
+                .required()
+                .pattern(new RegExp('^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)[a-zA-Z\\d]{8,}$'), 
+                    'Le mot de passe doit contenir au moins 8 caractères, une majuscule, une minuscule et un chiffre.'),
+    oldPassword: joi.string()
+                .required()
+                .pattern(new RegExp('^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)[a-zA-Z\\d]{8,}$'), 
+                    'Le mot de passe doit contenir au moins 8 caractères, une majuscule, une minuscule et un chiffre.'),
+})

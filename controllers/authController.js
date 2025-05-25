@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken'
 import { transporter } from "../middlewares/sendMail.js"
-import { acceptCodeVerification, signinSchema, signupSchema } from "../middlewares/validator.js"
+import { acceptCodeVerification, changePasswordSchema, signinSchema, signupSchema } from "../middlewares/validator.js"
 import User from '../models/user.js'
 import { generateVerificationCode, hmacProcess } from '../utils/codeGenerator.js'
 import { doHash, doHashValidation } from "../utils/hasing.js"
@@ -88,12 +88,11 @@ export const signin = async (req, res) => {
             email: existingUser.email,
             verified: existingUser.verified,
         }, process.env.TOKEN_SECRET)
-
-        const HOURS_IN_MS = 3600000; // 1h en milliseconds
-        const COOKIE_DURATION = 8; // hours
+        const MS_PER_HOUR = 3600000; // 1 heure en millisecondes
+        const TOKEN_DURATION = 3; // 3 heures
         
         res.cookie('Authorization', 'Bearer ' + token, {   
-            expires: new Date(Date.now() + COOKIE_DURATION * HOURS_IN_MS),
+            expires: new Date(Date.now() + TOKEN_DURATION * MS_PER_HOUR),
             httpOnly: true,
             secure: process.env.NODE_ENV === 'production',
             sameSite: 'strict'
@@ -152,10 +151,8 @@ export const sendVerificationCode = async (req, res) => {
                 success: false,
                 message: 'Votre compte est déjà vérifié',
             })
-        }
-
-        // Vérifier si un code précédent existe et n'est pas expiré (24h)
-        const CODE_VALIDITY = 24 * 60 * 60 * 1000; // 24 heures en millisecondes
+        }        // Vérifier si un code précédent existe et n'est pas expiré (15 minutes)
+        const CODE_VALIDITY = 15 * 60 * 1000; // 15 minutes en millisecondes
         if (existingUser.verificationCodeValidation && 
             Date.now() - existingUser.verificationCodeValidation < CODE_VALIDITY) {
             return res.status(400).json({
@@ -179,7 +176,7 @@ export const sendVerificationCode = async (req, res) => {
                     <h2 style="letter-spacing: 3px; background: #f5f5f5; padding: 15px; text-align: center; font-size: 24px;">
                         ${validationCode}
                     </h2>
-                    <p>Ce code est valide pendant 24 heures.</p>
+            <p>Ce code est valide pendant 15 minutes.</p>
                     <p>Si vous n'avez pas demandé ce code, veuillez ignorer cet email.</p>
                 </div>
             `,
@@ -233,7 +230,8 @@ export const verifyVerificationCode = async (req, res) => {
                 success: false,
                 message: error.details[0].message
             })
-        }        const codeValue = providedCode.toString()
+        }        
+        const codeValue = providedCode.toString()
         // Sélectionner explicitement les champs nécessaires avec un espace entre les champs
         const existingUser = await User.findOne({ email }).select('+verificationCode +verificationCodeValidation')
         
@@ -261,9 +259,10 @@ export const verifyVerificationCode = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: 'Aucun code de vérification n\'a été demandé. Veuillez d\'abord demander un code.'
-            });
-        }// Vérifier si le code n'a pas expiré (24h)
-        const CODE_VALIDITY = 24 * 60 * 60 * 1000; // 24 heures en millisecondes
+            });        }
+        
+        // Vérifier si le code n'a pas expiré (15 minutes)
+        const CODE_VALIDITY = 15 * 60 * 1000; // 15 minutes en millisecondes
         if (Date.now() - existingUser.verificationCodeValidation > CODE_VALIDITY) {
             return res.status(400).json({
                 success: false,
@@ -295,6 +294,69 @@ export const verifyVerificationCode = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: 'Une erreur est survenue lors de la validation du code de vérification'
+        })
+    }
+}
+
+export const changePassword = async (req, res) => {
+    const { userId, verified } = req.user
+    const { oldPassword, newPassword} = req.body
+
+    try {
+        const {error, value } = changePasswordSchema.validate({ oldPassword, newPassword })
+        if (error) {
+            return res.status(401).json({
+                success: false,
+                message: error.details[0].message
+            })
+        }        if (!verified) {
+            return res.status(401).json({
+                success: false,
+                message: "Votre compte n'est pas vérifié ! Vous devez d'abord procéder à une vérification !"
+            })
+        }
+
+        // Récupérer l'utilisateur avec son mot de passe
+        const existingUser = await User.findOne({ _id: userId }).select("+password")
+        if (!existingUser) {
+            return res.status(401).json({
+                success: false,
+                message: 'Utilisateur non trouvé'
+            })
+        }
+
+        // Vérifier l'ancien mot de passe
+        const isOldPasswordValid = await doHashValidation(oldPassword, existingUser.password)
+        if (!isOldPasswordValid) {
+            return res.status(401).json({
+                success: false,
+                message: 'Ancien mot de passe incorrect'
+            })
+        }
+
+        // Vérifier que le nouveau mot de passe est différent de l'ancien
+        const isSamePassword = await doHashValidation(newPassword, existingUser.password)
+        if (isSamePassword) {
+            return res.status(400).json({
+                success: false,
+                message: 'Le nouveau mot de passe doit être différent de l\'ancien'
+            })
+        }
+
+        // Hasher et sauvegarder le nouveau mot de passe
+        const hashedPassword = await doHash(newPassword, 12)
+        existingUser.password = hashedPassword
+        await existingUser.save()
+
+        return res.status(200).json({
+            success: true,
+            message: 'Mot de passe modifié avec succès !'
+        })
+    } catch (error) {
+        console.error('Erreur lors du changement de mot de passe:'. error);
+        return res.status(500).json({
+            success: false,
+            message: 'Une erreur est survenue lors du changement de mot de passe'
         })
     }
 }
