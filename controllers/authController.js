@@ -109,3 +109,24 @@ export const signin = async (req, res) => {
         })
     }
 }
+
+export const signout = async (req, res) => {
+    try {
+        res.clearCookie('Authorization', {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'strict'
+        })
+        .status(200)
+        .json({
+            success: true,
+            message: 'Déconnexion réussie !'
+        })
+    } catch (error) {
+        console.error('Erreur lors de la déconnexion:', error)
+        return res.status(500).json({
+            success: false,
+            message: 'Une erreur est survenue lors de la déconnexion'
+        })
+    }
+}
