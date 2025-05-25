@@ -1,7 +1,9 @@
-import { signinSchema, signupSchema } from "../middlewares/validator.js"
-import User from '../models/user.js'
-import { doHash, doHashValidation } from "../utils/hasing.js"
 import jwt from 'jsonwebtoken'
+import { transporter } from "../middlewares/sendMail.js"
+import { acceptCodeVerification, signinSchema, signupSchema } from "../middlewares/validator.js"
+import User from '../models/user.js'
+import { generateVerificationCode, hmacProcess } from '../utils/codeGenerator.js'
+import { doHash, doHashValidation } from "../utils/hasing.js"
 
 export const signup = async (req, res) => {
     const { email, password } = req.body
@@ -127,6 +129,172 @@ export const signout = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: 'Une erreur est survenue lors de la déconnexion'
+        })
+    }
+}
+
+
+export const sendVerificationCode = async (req, res) => {
+    const { email } = req.body
+
+    try {
+        const existingUser = await User.findOne({ email })
+
+        if (!existingUser) {
+            return res.status(404).json({
+                success: false,
+                message: 'Utilisateur non trouvé !'
+            })
+        }
+
+        if (existingUser.verified) {
+            return res.status(400).json({
+                success: false,
+                message: 'Votre compte est déjà vérifié',
+            })
+        }
+
+        // Vérifier si un code précédent existe et n'est pas expiré (24h)
+        const CODE_VALIDITY = 24 * 60 * 60 * 1000; // 24 heures en millisecondes
+        if (existingUser.verificationCodeValidation && 
+            Date.now() - existingUser.verificationCodeValidation < CODE_VALIDITY) {
+            return res.status(400).json({
+                success: false,
+                message: 'Un code de vérification a déjà été envoyé. Veuillez attendre 24h avant d\'en demander un nouveau.'
+            })
+        }
+
+        // Générer un nouveau code à 6 chiffres
+        const validationCode = generateVerificationCode()
+        
+        // Envoyer l'email
+        const infos = await transporter.sendMail({
+            from: `#CISSE410 <${process.env.SENDING_EMAIL_ADDRESS}>`,
+            to: existingUser.email,
+            subject: 'Votre code de vérification',
+            html: `
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+                    <h1>Vérification de votre compte</h1>
+                    <p>Voici votre code de vérification à 6 chiffres :</p>
+                    <h2 style="letter-spacing: 3px; background: #f5f5f5; padding: 15px; text-align: center; font-size: 24px;">
+                        ${validationCode}
+                    </h2>
+                    <p>Ce code est valide pendant 24 heures.</p>
+                    <p>Si vous n'avez pas demandé ce code, veuillez ignorer cet email.</p>
+                </div>
+            `,
+        })
+
+        if (infos.accepted.includes(existingUser.email)) {
+            // Hasher le code avant de le sauvegarder
+            const hashedCode = hmacProcess(
+                validationCode,
+                process.env.HMAC_VERIFICATION_CODE_SECRET
+            );
+              // Mettre à jour l'utilisateur
+            existingUser.verificationCode = hashedCode;
+            existingUser.verificationCodeValidation = Date.now();
+            const savedUser = await existingUser.save();
+            
+            // Vérifier que les champs sont bien sauvegardés
+            console.log('Code saved:', {
+                hasCode: !!savedUser.verificationCode,
+                hasValidation: !!savedUser.verificationCodeValidation,
+                validationTime: savedUser.verificationCodeValidation
+            });
+            
+            return res.status(200).json({
+                success: true,
+                message: 'Code de validation envoyé! Veuillez vérifier votre boîte mail.'
+            });
+        }
+
+        return res.status(400).json({
+            success: false,
+            message: 'Erreur lors de l\'envoi du code de validation!'
+        });
+    } catch (error) {
+        console.error('Erreur lors de l\'envoi du code de vérification:', error);
+        return res.status(500).json({
+            success: false,
+            message: 'Une erreur est survenue lors de l\'envoi du code de vérification'
+        });
+    }
+}
+
+export const verifyVerificationCode = async (req, res) => {
+    const { email, providedCode } = req.body
+
+    try {
+        const { error, value } = acceptCodeVerification.validate({ email, providedCode })
+
+        if (error) {
+            return res.status(401).json({
+                success: false,
+                message: error.details[0].message
+            })
+        }        const codeValue = providedCode.toString()
+        // Sélectionner explicitement les champs nécessaires avec un espace entre les champs
+        const existingUser = await User.findOne({ email }).select('+verificationCode +verificationCodeValidation')
+        
+        // Ajouter un log pour debug
+        console.log('User found:', {
+            hasCode: !!existingUser?.verificationCode,
+            hasValidation: !!existingUser?.verificationCodeValidation
+        });
+
+        if (!existingUser) {
+            return res.status(401).json({
+                success: false,
+                message: 'Aucun utilisateur trouvé dans la base !'
+            })
+        }
+
+        if (existingUser.verified) {
+            return res.status(400).json({
+                success: false,
+                message: 'Votre compte est déjà vérifié !'
+            });
+        }
+
+        if (!existingUser.verificationCode || !existingUser.verificationCodeValidation) {
+            return res.status(400).json({
+                success: false,
+                message: 'Aucun code de vérification n\'a été demandé. Veuillez d\'abord demander un code.'
+            });
+        }// Vérifier si le code n'a pas expiré (24h)
+        const CODE_VALIDITY = 24 * 60 * 60 * 1000; // 24 heures en millisecondes
+        if (Date.now() - existingUser.verificationCodeValidation > CODE_VALIDITY) {
+            return res.status(400).json({
+                success: false,
+                message: 'Le code de vérification a expiré. Veuillez en demander un nouveau.'
+            });
+        }
+
+        // Vérifier le code
+        const hashedCodeValue = hmacProcess(codeValue, process.env.HMAC_VERIFICATION_CODE_SECRET);
+        if (hashedCodeValue === existingUser.verificationCode) {
+            // Mettre à jour le statut de vérification
+            existingUser.verified = true;
+            existingUser.verificationCode = undefined;
+            existingUser.verificationCodeValidation = undefined;
+            await existingUser.save();
+
+            return res.status(200).json({
+                success: true,
+                message: 'Compte vérifié avec succès !'
+            });
+        }
+
+        return res.status(400).json({
+            success: false,
+            message: 'Code de vérification incorrect'
+        });
+    } catch (error) {
+        console.error('Erreur lors de la validation du code de vérification:'. error);
+        return res.status(500).json({
+            success: false,
+            message: 'Une erreur est survenue lors de la validation du code de vérification'
         })
     }
 }

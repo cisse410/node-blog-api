@@ -29,3 +29,15 @@ export const signinSchema = joi.object({
                 .pattern(new RegExp('^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)[a-zA-Z\\d]{8,}$'), 
                     'Le mot de passe doit contenir au moins 8 caractères, une majuscule, une minuscule et un chiffre.'),
 })
+
+export const acceptCodeVerification = joi.object({
+    email: joi.string()
+                .min(6)
+                .max(60)
+                .required()
+                .email({
+                    tlds: ['sn', 'com', 'net']
+                }),
+    providedCode: joi.number()
+                        .required()
+})
