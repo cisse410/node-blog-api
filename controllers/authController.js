@@ -1,6 +1,7 @@
-import { signupSchema } from "../middlewares/validator.js"
+import { signinSchema, signupSchema } from "../middlewares/validator.js"
 import User from '../models/user.js'
-import { doHash } from "../utils/hasing.js"
+import { doHash, doHashValidation } from "../utils/hasing.js"
+import jwt from 'jsonwebtoken'
 
 export const signup = async (req, res) => {
     const { email, password } = req.body
@@ -48,6 +49,63 @@ export const signup = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: 'Une erreur est survenue lors de l\'inscription'
+        })
+    }
+}
+
+export const signin = async (req, res) => {
+    const { email, password } = req.body
+
+    try {
+        // Validation des données
+        const {error, value} = signinSchema.validate({email, password})
+        if (error) {
+            return res.status(400).json({
+                success: false,
+                message: error.details[0].message
+            })
+        }
+        
+        const existingUser = await User.findOne({ email }).select('+password')
+        if (!existingUser) {
+            return res.status(404).json({
+                success: false,
+                message: 'Aucun utilisateur trouvé dans la base !',
+            })
+        }
+        const isPasswordValid = await doHashValidation(password, existingUser.password)
+        if (!isPasswordValid) {
+            return res.status(401).json({
+                success: false,
+                message: 'Identifiants de connexion incorrects',
+            })
+        }
+
+        const token = jwt.sign({
+            userId: existingUser._id,
+            email: existingUser.email,
+            verified: existingUser.verified,
+        }, process.env.TOKEN_SECRET)
+
+        const HOURS_IN_MS = 3600000; // 1h en milliseconds
+        const COOKIE_DURATION = 8; // hours
+        
+        res.cookie('Authorization', 'Bearer ' + token, {   
+            expires: new Date(Date.now() + COOKIE_DURATION * HOURS_IN_MS),
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'strict'
+        })
+        .json({
+            success: true,
+            token: token,
+            message: 'Content de vous revoir !'
+        })
+    } catch (error) {
+        console.error('Erreur lors de la connexion:', error)
+        return res.status(500).json({
+            success: false,
+            message: 'Une erreur est survenue lors de la connexion'
         })
     }
 }
