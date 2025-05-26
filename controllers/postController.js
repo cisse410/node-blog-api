@@ -80,7 +80,6 @@ export const getPostById = async (req, res) => {
             post
         })
     } catch (error) {
-        console.log(error)
         return res.status(500).json({
             success: false,
             message: 'Une erreur est survenue lors de la récupération de l\'article',

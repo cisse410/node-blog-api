@@ -194,11 +194,6 @@ export const sendVerificationCode = async (req, res) => {
             const savedUser = await existingUser.save();
             
             // Vérifier que les champs sont bien sauvegardés
-            console.log('Code saved:', {
-                hasCode: !!savedUser.verificationCode,
-                hasValidation: !!savedUser.verificationCodeValidation,
-                validationTime: savedUser.verificationCodeValidation
-            });
             
             return res.status(200).json({
                 success: true,
@@ -234,12 +229,6 @@ export const verifyVerificationCode = async (req, res) => {
         const codeValue = providedCode.toString()
         // Sélectionner explicitement les champs nécessaires avec un espace entre les champs
         const existingUser = await User.findOne({ email }).select('+verificationCode +verificationCodeValidation')
-        
-        // Ajouter un log pour debug
-        console.log('User found:', {
-            hasCode: !!existingUser?.verificationCode,
-            hasValidation: !!existingUser?.verificationCodeValidation
-        });
 
         if (!existingUser) {
             return res.status(401).json({
