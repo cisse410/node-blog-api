@@ -90,3 +90,14 @@ export const resetPasswordSchema = joi.object({
             .pattern(new RegExp('^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)[a-zA-Z\\d]{8,}$'),
                 'Le mot de passe doit contenir au moins 8 caractères, une majuscule, une minuscule et un chiffre.')
 })
+
+export const createPostSchema = joi.object({
+    title: joi.string()
+                .required()
+                .min(3),
+    description: joi.string()
+                    .required()
+                    .min(5),
+    userId: joi.string()
+                .required()
+})
